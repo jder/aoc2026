@@ -175,7 +175,6 @@ impl<'a, T> Cell<'a, T> {
         self.location
     }
 
-    // TODO: these should probably take a Heading
     pub fn offset(&self, heading: Heading) -> Option<Cell<'a, T>> {
         self.grid.cell(self.location + heading)
     }
