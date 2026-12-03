@@ -206,7 +206,11 @@ impl<'a, T> Cell<'a, T> {
 
     /// Walks in the given direction until it hits the edge of the grid.
     /// This cell is included in the iterator.
-    pub fn walk_inclusive(&self, dx: Index, dy: Index) -> impl Iterator<Item = Cell<'a, T>> {
+    pub fn walk_inclusive(
+        &self,
+        dx: Index,
+        dy: Index,
+    ) -> impl Iterator<Item = Cell<'a, T>> + use<'a, T> {
         std::iter::once(*self).chain(self.walk(dx, dy))
     }
 
