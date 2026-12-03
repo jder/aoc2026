@@ -212,9 +212,9 @@ impl<'a, T> Cell<'a, T> {
         std::iter::once(*self).chain(self.walk(heading))
     }
 
-    pub fn manhattan_distance<'b>(&self, cheat_end: &Cell<'b, char>) -> usize {
-        (self.location.x - cheat_end.location.x).abs() as usize
-            + (self.location.y - cheat_end.location.y).abs() as usize
+    pub fn manhattan_distance<'b>(&self, to: &Cell<'b, char>) -> usize {
+        (self.location.x - to.location.x).abs() as usize
+            + (self.location.y - to.location.y).abs() as usize
     }
 }
 
@@ -351,7 +351,7 @@ impl Face {
     }
 
     pub fn same_direction_neighbors(&self) -> [Face; 2] {
-        let fence_direction = if self.vertical {
+        let face_direction = if self.vertical {
             vec2(0, 1)
         } else {
             vec2(1, 0)
@@ -360,11 +360,11 @@ impl Face {
         [
             Face {
                 vertical: self.vertical,
-                start: self.start + fence_direction,
+                start: self.start + face_direction,
             },
             Face {
                 vertical: self.vertical,
-                start: self.start - fence_direction,
+                start: self.start - face_direction,
             },
         ]
     }
