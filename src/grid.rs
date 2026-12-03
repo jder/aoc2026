@@ -192,7 +192,7 @@ impl<'a, T> Cell<'a, T> {
 
     /// Walks in the given direction until it hits the edge of the grid.
     /// This cell is not included in the iterator.
-    pub fn walk(&self, dx: Index, dy: Index) -> impl Iterator<Item = Cell<'a, T>> {
+    pub fn walk(&self, dx: Index, dy: Index) -> impl Iterator<Item = Cell<'a, T>> + use<'a, T> {
         let mut cell = *self;
         std::iter::from_fn(move || {
             if let Some(next) = cell.offset(dx, dy) {
