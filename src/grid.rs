@@ -176,8 +176,8 @@ impl<'a, T> Cell<'a, T> {
     }
 
     // TODO: these should probably take a Heading
-    pub fn offset(&self, dx: Index, dy: Index) -> Option<Cell<'a, T>> {
-        self.grid.cell(self.location + vec2(dx, dy))
+    pub fn offset(&self, heading: Heading) -> Option<Cell<'a, T>> {
+        self.grid.cell(self.location + heading)
     }
 
     pub fn neighbors(&self) -> impl Iterator<Item = Cell<'a, T>> {
@@ -192,10 +192,10 @@ impl<'a, T> Cell<'a, T> {
 
     /// Walks in the given direction until it hits the edge of the grid.
     /// This cell is not included in the iterator.
-    pub fn walk(&self, dx: Index, dy: Index) -> impl Iterator<Item = Cell<'a, T>> + use<'a, T> {
+    pub fn walk(&self, heading: Heading) -> impl Iterator<Item = Cell<'a, T>> + use<'a, T> {
         let mut cell = *self;
         std::iter::from_fn(move || {
-            if let Some(next) = cell.offset(dx, dy) {
+            if let Some(next) = cell.offset(heading) {
                 cell = next;
                 Some(cell)
             } else {
@@ -208,10 +208,9 @@ impl<'a, T> Cell<'a, T> {
     /// This cell is included in the iterator.
     pub fn walk_inclusive(
         &self,
-        dx: Index,
-        dy: Index,
+        heading: Heading,
     ) -> impl Iterator<Item = Cell<'a, T>> + use<'a, T> {
-        std::iter::once(*self).chain(self.walk(dx, dy))
+        std::iter::once(*self).chain(self.walk(heading))
     }
 
     pub fn manhattan_distance<'b>(&self, cheat_end: &Cell<'b, char>) -> usize {
