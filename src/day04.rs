@@ -36,5 +36,10 @@ pub fn part1(input: &str, _is_sample: bool) -> usize {
 }
 
 pub fn part2(input: &str, _is_sample: bool) -> usize {
-    todo!()
+    let colors = input
+        .lines()
+        .flat_map(|line| line.chars().map(color))
+        .collect_vec();
+
+    (1..).find(|len| can_emit(&colors, *len)).unwrap()
 }
