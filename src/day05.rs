@@ -77,5 +77,14 @@ pub fn part1(input: &str, _is_sample: bool) -> usize {
 }
 
 pub fn part2(input: &str, _is_sample: bool) -> usize {
-    todo!()
+    let buttons = parser().parse(input).unwrap();
+
+    flood_fill(0, |&value| {
+        buttons.iter().filter_map(move |button| {
+            let next = button.apply(value);
+            (next < 1_0000).then_some(next)
+        })
+    })
+    .iter()
+    .sum()
 }
