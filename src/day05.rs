@@ -56,6 +56,9 @@ fn parser<'a>() -> impl Parser<'a, &'a str, Vec<Button>, Error<'a>> {
 pub fn part1(input: &str, _is_sample: bool) -> usize {
     let buttons = parser().parse(input).unwrap();
 
+    // This is slightly inefficient because the number of presses
+    // is part of the identity of the vertex so we can visit (0, 1) and also (1, 1),
+    // and need the final unique call. (Could fix with a custom vertex type.)
     flood_fill(
         (0, 0),
         |&(presses, value)| -> Box<dyn Iterator<Item = (usize, usize)>> {
