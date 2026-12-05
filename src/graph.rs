@@ -3,7 +3,7 @@ use std::{
     collections::{BinaryHeap, HashMap, HashSet},
     fmt::Debug,
     hash::Hash,
-    iter,
+    iter::{self, once},
 };
 
 use itertools::Itertools;
@@ -243,6 +243,14 @@ where
     }
 
     visit(start, &mut cache, &edges)
+}
+
+pub fn flood_fill<V, EI>(start: V, edges: impl Fn(&V) -> EI) -> Vec<V>
+where
+    V: Eq + Hash + Clone,
+    EI: Iterator<Item = V>,
+{
+    flood_fill_from(once(start), edges).pop().unwrap()
 }
 
 pub fn flood_fill_from<V, EI>(
