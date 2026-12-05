@@ -97,7 +97,7 @@ impl Runner {
 #[derive(Parser)]
 struct Args {
     /// Day to run (default all)
-    #[clap(long)]
+    /// (positional)
     day: Option<String>,
 
     /// Part to run (1 or 2) (default both)
@@ -128,7 +128,7 @@ pub fn main() {
     let args = Args::parse();
 
     if args.sample && args.day.is_none() {
-        eprintln!("--sample requires --day");
+        eprintln!("--sample requires a positional day argument");
         std::process::exit(1);
     }
 
