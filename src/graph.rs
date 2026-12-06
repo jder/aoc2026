@@ -36,20 +36,22 @@ where
     })
 }
 
-pub fn min_distances<V>(start: V, edges: impl Fn(&V) -> Vec<(V, u64)>) -> HashMap<V, u64>
+pub fn min_distances<V, I>(start: V, edges: impl Fn(&V) -> I) -> HashMap<V, u64>
 where
     V: Eq + Ord + Hash + Clone,
+    I: Iterator<Item = (V, u64)>,
 {
     min_distances_inner(start, edges, |_, _| false)
 }
 
-fn min_distances_inner<V>(
+fn min_distances_inner<V, I>(
     start: V,
-    edges: impl Fn(&V) -> Vec<(V, u64)>,
+    edges: impl Fn(&V) -> I,
     mut should_stop: impl FnMut(&V, u64) -> bool,
 ) -> HashMap<V, u64>
 where
     V: Eq + Ord + Hash + Clone,
+    I: Iterator<Item = (V, u64)>,
 {
     let mut distances = HashMap::new();
     let mut queue = BinaryHeap::new();
@@ -72,13 +74,14 @@ where
     distances
 }
 
-pub fn min_distance_to<V>(
+pub fn min_distance_to<V, I>(
     start: V,
     goal: impl Fn(&V, u64) -> bool,
-    edges: impl Fn(&V) -> Vec<(V, u64)>,
+    edges: impl Fn(&V) -> I,
 ) -> Option<u64>
 where
     V: Eq + Ord + Hash + Clone,
+    I: Iterator<Item = (V, u64)>,
 {
     let mut found_goal = None;
     min_distances_inner(start, edges, |node, distance| {

@@ -2,9 +2,14 @@ use std::{fmt::Display, path::Path};
 
 use clap::Parser;
 
+pub mod graph;
+pub mod grid;
+mod iterator;
+
 pub mod prelude {
-    pub use super::graph;
-    pub use super::grid::*;
+    pub use crate::graph::*;
+    pub use crate::grid::*;
+    pub use crate::iterator::*;
     pub use bitvec;
     pub use euclid::{default::*, point2, vec2};
     pub use hashbag::HashBag;
@@ -16,9 +21,6 @@ pub mod prelude {
     pub use std::collections::HashMap;
     pub use std::collections::HashSet;
 }
-
-pub mod graph;
-pub mod grid;
 
 // Inspired by https://git.sr.ht/~gadanidis/aoc2024/tree/main/item/src/main.rs
 
