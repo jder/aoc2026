@@ -153,11 +153,12 @@ where
     }
 }
 
-pub fn all_pairs_min_distances<V>(
+pub fn all_pairs_min_distances<V, I>(
     verticies: Vec<V>,
-    edges: impl Fn(&V) -> Vec<(V, u64)>,
+    edges: impl Fn(&V) -> I,
 ) -> DistanceStorage<V>
 where
+    I: Iterator<Item = (V, u64)>,
     V: Eq + Ord + Hash + Clone,
 {
     let mut storage = DistanceStorage::new(verticies.iter().cloned());
