@@ -84,31 +84,30 @@ pub fn part1(input: &str, _is_sample: bool) -> String {
 pub fn part2(input: &str, _is_sample: bool) -> String {
     let mut locations = parser().parse(input).unwrap();
     let ids: Vec<_> = locations.keys().copied().collect();
-    let reversed: HashMap<_, _> = ids
+    let positions: Vec<_> = ids
         .iter()
-        .filter_map(|id| Some((find(&mut locations, id)?, id)))
+        .filter_map(|id| find(&mut locations, id))
         .collect();
 
-    let x_id = ids
-        .iter()
-        .max_by_key(|id| {
-            let x_directions = [vec2(-1, -1), vec2(1, 1), vec2(-1, 1), vec2(1, -1)];
-            x_directions
-                .into_iter()
-                .map(|dir| {
-                    let Some(mut now) = find(&mut locations, id) else {
-                        return 0;
-                    };
-                    iter::from_fn(|| {
-                        now = now + dir;
-                        Some(now)
-                    })
-                    .take_while(|loc| reversed.contains_key(loc))
-                    .count()
-                })
-                .min()
-        })
-        .unwrap();
+    let origin: euclid::Point2D<isize, euclid::UnknownUnit> = point2(
+        positions.iter().map(|p| p.x).min().unwrap(),
+        positions.iter().map(|p| p.y).min().unwrap(),
+    );
+    let max: euclid::Point2D<isize, euclid::UnknownUnit> = point2(
+        positions.iter().map(|p| p.x).max().unwrap(),
+        positions.iter().map(|p| p.y).max().unwrap(),
+    );
 
-    format!("{:?}", find(&mut locations, x_id))
+    let mut grid = Grid::new(
+        ' ',
+        (max.x - origin.x) as usize / 100 + 1,
+        (max.y - origin.y) as usize / 100 + 1,
+    );
+    for p in positions {
+        grid.set(((p - origin) / 100).to_point(), '*');
+    }
+
+    println!("{grid}");
+
+    todo!();
 }
