@@ -43,13 +43,11 @@ impl Grid {
             }
         }
 
-        // We pick a random vertex and ask for min distances. The furthest will be a corner
-        // because they are all taxicab distances.
-        let corner_a = *distances_from(*edges.keys().next().unwrap(), &edges)
+        // We pick a random corner to start.
+        let corner_a = *edges
             .iter()
-            .max_by_key(|(_v, dist)| *dist)
-            .unwrap()
-            .0;
+            .find_map(|(vert, edges)| (edges.len() == 2).then_some(vert))
+            .unwrap();
 
         // Find distances from this corner to find opposite corner
         let from_corner_a = distances_from(corner_a, &edges);
