@@ -1,3 +1,5 @@
+use num::ToPrimitive;
+
 #[allow(unused)]
 use crate::prelude::*;
 
@@ -14,7 +16,7 @@ fn distances_from(v: usize, edges: &HashMap<usize, Vec<usize>>) -> HashMap<usize
     min_distances(v, |a| edges[a].iter().map(|b| (*b, 1)))
 }
 
-pub fn part1(input: &str, _is_sample: bool) -> usize {
+pub fn run(input: &str, part2: bool) -> usize {
     let mut edges = HashMap::<usize, Vec<usize>>::new();
     for (a, b) in input.lines().flat_map(parse_pairs) {
         let a_edges = edges.entry(a).or_default();
@@ -40,28 +42,150 @@ pub fn part1(input: &str, _is_sample: bool) -> usize {
     let from_corner_a = distances_from(corner_a, &edges);
     let (&_corner_b, max_distance) = from_corner_a.iter().max_by_key(|(_v, dist)| *dist).unwrap();
 
-    // Center line (diagonally separating corner_a and corner_b) is max_distance / 2 from both corners
+    let side_length = max_distance / 2; // because of manhattan distance
+
+    // Center line (diagonally separating corner_a and corner_b) is max_distance / 2 (ie side_length) from both corners
     let diag_verts = from_corner_a
         .iter()
-        .filter_map(|(v, dist)| (*dist == max_distance / 2).then_some(*v))
+        .filter_map(|(v, dist)| (*dist == side_length).then_some(*v))
         .collect_vec();
 
     // We can distinguish the remaining 2 corners in that set by having 2 neighbors (everything else will have 4).
     let candidate_corners = diag_verts
         .iter()
+        .copied()
         .filter(|v| edges[v].len() == 2)
         .collect_vec();
 
-    let corner_c = **candidate_corners.first().unwrap();
-
-    // Finally, center is max_distance/2 from corner_c also.
+    let (corner_c, corner_d) = candidate_corners.into_iter().collect_tuple().unwrap();
     let from_corner_c = distances_from(corner_c, &edges);
-    *diag_verts
-        .iter()
-        .filter(|v| from_corner_c[v] == max_distance / 2)
-        .singleton()
+    let from_corner_d = distances_from(corner_d, &edges);
+
+    if part2 {
+        // Part 2: find coordinates of 2026 given:
+        // The light with ID 1 goes at coordinates 47,30.
+        // The light with ID 2 goes at coordinates 29,59.
+        // The light with ID 3 goes at coordinates 56,35.
+
+        // There are 8 possible layouts, given adjacent corners A, C and D
+        // Which we can represent by the unit vectors pointing A -> C and A -> D
+        // (B is the corner diagonally across from A)
+        // A -> C | A -> D
+        // --------------
+        // (0, 1)   (1, 0)
+        // (0, 1)   (-1, 0)
+        // (0, -1)  (1, 0)
+        // (0, -1)  (-1, 0)
+        // (1, 0)   (0, 1)
+        // (1, 0)   (0, -1)
+        // (-1, 0)  (0, 1)
+        // (-1, 0)  (0, -1)
+        // Call these eg AC
+
+        // We can find all points along the A->C and A->D edge, and then
+        // the closest of those to the ID 1/2/3 points gives us the length
+        // to multiply the AC/AD vector to get the coordinates.
+        // This will produce a candidate set of positions for A, C and D.
+        // We then try with the other 2 given points; if the candidate set of
+        // positions for A, C and D are the same, then we have chosen the right orientation.
+
+        let unit_vectors =
+            cardinal_headings().flat_map(|ac| [(ac, ac.yx()), (ac, ac.yx() * -1)].into_iter());
+
+        let ac_edge_verts = from_corner_a
+            .iter()
+            .filter(|&(vert, dist)| dist + from_corner_c[vert] == side_length)
+            .map(|(v, d)| (*v, *d))
+            .collect_vec();
+
+        let ad_edge_verts = from_corner_a
+            .iter()
+            .filter(|&(vert, dist)| dist + from_corner_d[vert] == side_length)
+            .map(|(v, d)| (*v, *d))
+            .collect_vec();
+
+        let known_verts = &[
+            (1, point2(47, 30)),
+            (2, point2(29, 59)),
+            (3, point2(56, 35)),
+        ];
+
+        fn get_offset(
+            vert: usize,
+            edges: &HashMap<usize, Vec<usize>>,
+            ac_edge_verts: &[(usize, u64)],
+            ad_edge_verts: &[(usize, u64)],
+        ) -> Vector2D<u64> {
+            let distances = distances_from(vert, &edges);
+            let ac_offset = ac_edge_verts
+                .iter()
+                .min_by_key(|(vert, _dist)| distances[vert])
+                .map(|(_vert, dist)| dist)
+                .unwrap();
+
+            let ad_offset = ad_edge_verts
+                .iter()
+                .min_by_key(|(vert, _dist)| distances[vert])
+                .map(|(_vert, dist)| dist)
+                .unwrap();
+
+            vec2(*ac_offset, *ad_offset)
+        }
+
+        // Offset in AC, AD units.
+        // Find closest edge vert and use its distance from A.
+        let known_verts_offset = known_verts.map(|(vert, point)| {
+            (
+                vert,
+                point,
+                get_offset(vert, &edges, &ac_edge_verts, &ad_edge_verts),
+            )
+        });
+
+        let (ac, ad, a_pos) = unit_vectors
+            .filter_map(|(ac, ad)| {
+                // Does this AC/AD pair give a consistent position?
+                let implied_a_positions = known_verts_offset.iter().map(|(vert, point, offset)| {
+                    let result = *point - ac * offset.x.to_isize().unwrap() - ad * offset.y.to_isize().unwrap();
+                    println!("with {ac:?} and {ad:?}, vert {vert:?} with point {point:?} and offset {offset:?} yields {result:?}");
+                    result
+                }).unique();
+                let single = implied_a_positions.singleton();
+
+                match single {
+                    Ok(a_pos) => Some((ac, ad, a_pos)),
+                    Err(e) => {
+                        println!("{e:#}");
+                        None
+                    }
+                }
+            })
+            .singleton()
+            .unwrap();
+
+        // Finally, given AC and AD, find position of 2026
+
+        let target_offset = get_offset(2026, &edges, &ac_edge_verts, &ad_edge_verts);
+        let target_pos = a_pos
+            + ac * target_offset.x.to_isize().unwrap()
+            + ad * target_offset.y.to_isize().unwrap();
+        println!("{target_pos:?}");
+        0
+    } else {
+        // Part 1: find center
+        // Finally, center is max_distance/2 from corner_c also.
+        *diag_verts
+            .iter()
+            .filter(|v| from_corner_c[v] == max_distance / 2)
+            .singleton()
+            .unwrap()
+    }
+}
+
+pub fn part1(input: &str, _is_sample: bool) -> usize {
+    run(input, false)
 }
 
 pub fn part2(input: &str, _is_sample: bool) -> usize {
-    todo!()
+    run(input, true)
 }

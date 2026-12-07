@@ -1,16 +1,20 @@
+use anyhow::bail;
+
 pub trait IterExtensions: Iterator {
-    fn singleton(&mut self) -> Self::Item
+    fn singleton(mut self) -> anyhow::Result<Self::Item>
     where
         Self::Item: std::fmt::Debug,
+        Self: Sized,
     {
-        let next = self.next().expect("No item found in singleton iterator");
-        let second = self.next();
-        if let Some(second) = second {
-            panic!(
-                "Found more than one item in singleton iterator; got both {next:?} and {second:?}"
+        let Some(next) = self.next() else {
+            bail!("empty iterator")
+        };
+        if let Some(second) = self.next() {
+            bail!(
+                "extra items in singleton iterator: both {next:?} and {second:?} and possibly more"
             )
         }
-        next
+        Ok(next)
     }
 }
 
