@@ -1,10 +1,8 @@
-use std::cell::RefCell;
-
 use chumsky::{
     prelude::*,
     text::{ascii::ident, digits, whitespace},
 };
-use z3::ast::{Ast, Int};
+use z3::ast::Int;
 
 #[allow(unused)]
 use crate::prelude::*;
