@@ -32,7 +32,8 @@ fn coords<'a>() -> impl Parser<'a, &'a str, Vector2D<i32>, Error<'a>> {
         .map(|(x, y)| vec2(x, y))
 }
 
-fn parser<'a>() -> impl Parser<'a, &'a str, Vec<(&'a str, LocationConstraint<'a>)>, Error<'a>> {
+fn parser<'a>() -> impl Parser<'a, &'a str, HashMap<&'a str, Vec<LocationConstraint<'a>>>, Error<'a>>
+{
     choice((
         ident()
             .then_ignore(just(" is at "))
@@ -52,12 +53,21 @@ fn parser<'a>() -> impl Parser<'a, &'a str, Vec<(&'a str, LocationConstraint<'a>
             .map(|((name, first), second)| (name, Between([first, second]))),
     ))
     .separated_by(whitespace())
-    .collect()
+    .collect::<Vec<(&'a str, LocationConstraint<'a>)>>()
+    .map(|vec| {
+        let mut result: HashMap<&'a str, Vec<LocationConstraint<'a>>> = HashMap::new();
+        for (k, v) in vec {
+            result.entry(k).or_default().push(v)
+        }
+        result
+    })
 }
 
 struct Constraints<'a> {
     solver: z3::Solver,
     locations: HashMap<&'a str, (Int, Int)>,
+    location_constraints: HashMap<&'a str, Vec<LocationConstraint<'a>>>,
+    deps: HashMap<&'a str, HashSet<&'a str>>,
 }
 
 impl<'a> Constraints<'a> {
@@ -67,38 +77,33 @@ impl<'a> Constraints<'a> {
         let solver = z3::Solver::new();
         let locations = HashMap::new();
 
-        let mut s = Self { solver, locations };
-
-        for (name, constraint) in location_constraints {
-            let (x, y) = s.get(name);
-
-            match constraint {
-                Absolute(p) => {
-                    s.solver.assert(Int::eq(&x, p.x));
-                    s.solver.assert(Int::eq(&y, p.y));
-                }
-                Relative(to, offset) => {
-                    let (to_x, to_y) = s.get(to);
-                    s.solver.assert(Int::eq(&x, to_x + offset.x));
-                    s.solver.assert(Int::eq(&y, to_y + offset.y));
-                }
-                Between([a, b]) => {
-                    let (a_x, a_y) = s.get(a);
-                    let (b_x, b_y) = s.get(b);
-                    let (dist_x, dist_y) =
-                        (Int::fresh_const("between_x"), Int::fresh_const("between_y"));
-                    s.solver.assert(Int::eq(&x, a_x + &dist_x));
-                    s.solver.assert(Int::eq(&x, b_x - dist_x));
-                    s.solver.assert(Int::eq(&y, a_y + &dist_y));
-                    s.solver.assert(Int::eq(&y, b_y - dist_y));
+        let mut deps: HashMap<&str, HashSet<&'a str>> = HashMap::new();
+        for (key, constraints) in location_constraints.iter() {
+            for constraint in constraints {
+                match constraint {
+                    Absolute(_) => {}
+                    Relative(to, _) => {
+                        deps.entry(key).or_default().insert(to);
+                        deps.entry(to).or_default().insert(key);
+                    }
+                    Between([a, b]) => {
+                        deps.entry(key).or_default().insert(a);
+                        deps.entry(key).or_default().insert(b);
+                        deps.entry(a).or_default().insert(key);
+                        deps.entry(a).or_default().insert(b);
+                        deps.entry(b).or_default().insert(key);
+                        deps.entry(b).or_default().insert(a);
+                    }
                 }
             }
         }
 
-        // println!("{:?}", s.solver.get_assertions());
-        assert!(s.solver.check() == z3::SatResult::Sat);
-
-        s
+        Self {
+            solver,
+            locations,
+            location_constraints,
+            deps,
+        }
     }
 
     fn get(&mut self, name: &'a str) -> (Int, Int) {
@@ -111,7 +116,53 @@ impl<'a> Constraints<'a> {
         (x.clone(), y.clone())
     }
 
+    fn populate_needed(&self, name: &'a str, needed: &mut HashSet<&'a str>) {
+        if !needed.contains(name) {
+            needed.insert(name);
+            for dep in self.deps.get(name).into_iter().flatten() {
+                self.populate_needed(dep, needed);
+            }
+        }
+    }
+
     fn find(&mut self, name: &'a str) -> Vector2D<i64> {
+        let mut needed = HashSet::new();
+        self.populate_needed(name, &mut needed);
+
+        for name in needed {
+            let (x, y) = self.get(name);
+            let Some(constraints) = self.location_constraints.get(name) else {
+                continue;
+            };
+
+            for constraint in constraints.clone() {
+                match constraint {
+                    Absolute(p) => {
+                        self.solver.assert(Int::eq(&x, p.x));
+                        self.solver.assert(Int::eq(&y, p.y));
+                    }
+                    Relative(to, offset) => {
+                        let (to_x, to_y) = self.get(to);
+                        self.solver.assert(Int::eq(&x, to_x + offset.x));
+                        self.solver.assert(Int::eq(&y, to_y + offset.y));
+                    }
+                    Between([a, b]) => {
+                        let (a_x, a_y) = self.get(a);
+                        let (b_x, b_y) = self.get(b);
+                        let (dist_x, dist_y) =
+                            (Int::fresh_const("between_x"), Int::fresh_const("between_y"));
+                        self.solver.assert(Int::eq(&x, a_x + &dist_x));
+                        self.solver.assert(Int::eq(&x, b_x - dist_x));
+                        self.solver.assert(Int::eq(&y, a_y + &dist_y));
+                        self.solver.assert(Int::eq(&y, b_y - dist_y));
+                    }
+                }
+            }
+        }
+
+        // println!("{:?}", self.solver.get_assertions());
+        assert!(self.solver.check() == z3::SatResult::Sat);
+
         let model = self.solver.get_model().unwrap();
         let (x, y) = self.get(name);
         vec2(
