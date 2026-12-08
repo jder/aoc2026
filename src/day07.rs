@@ -1,4 +1,4 @@
-use std::iter;
+use std::cell::RefCell;
 
 use chumsky::{
     prelude::*,
@@ -67,23 +67,80 @@ fn parser<'a>() -> impl Parser<'a, &'a str, Vec<(&'a str, LocationConstraint<'a>
     .collect()
 }
 
-fn find<'a>(
-    location_constraints: &HashMap<&'a str, HashSet<LocationConstraint<'a>>>,
-    resolved: &mut HashMap<&'a str, Point2D<isize>>,
-    target: &'a str,
-) -> Option<Point2D<isize>> {
-    println!("Looking up {target}");
+struct SearchStack<'a> {
+    stack: RefCell<Vec<&'a str>>,
+}
 
-    fn resolve<'a>(
+struct SearchEntry<'a, 'b> {
+    stack: &'b SearchStack<'a>,
+}
+
+impl<'a, 'b> Drop for SearchEntry<'a, 'b> {
+    fn drop(&mut self) {
+        self.stack.stack.borrow_mut().pop();
+    }
+}
+
+impl<'a> SearchStack<'a> {
+    pub fn new() -> Self {
+        Self {
+            stack: Vec::new().into(),
+        }
+    }
+    #[must_use]
+    pub fn push<'b>(&'b self, entry: &'a str) -> SearchEntry<'a, 'b> {
+        self.stack.borrow_mut().push(entry);
+        SearchEntry { stack: self }
+    }
+
+    pub fn contains(&self, entry: &'a str) -> bool {
+        self.stack.borrow().contains(&entry)
+    }
+}
+
+struct Constraints<'a> {
+    location_constraints: HashMap<&'a str, HashSet<LocationConstraint<'a>>>,
+    resolved: RefCell<HashMap<&'a str, Point2D<isize>>>,
+}
+
+impl<'a> Constraints<'a> {
+    pub fn find(&self, target: &'a str, stack: &SearchStack<'a>) -> Option<Point2D<isize>> {
+        if let Some(resolved) = self.resolved.borrow().get(target) {
+            Some(*resolved)
+        } else {
+            if stack.contains(target) {
+                return None;
+            }
+            let _entry = stack.push(target);
+            println!("Looking up {target}");
+
+            let constraints = self.location_constraints.get(target)?;
+
+            if let Some(result) = constraints
+                .iter()
+                .filter_map(|constraint| self.resolve(target, *constraint, stack))
+                .next()
+            {
+                println!("{target} is at {result:?}");
+                self.resolved.borrow_mut().insert(target, result);
+                Some(result)
+            } else {
+                println!("cannot resolve {target}");
+                None
+            }
+        }
+    }
+
+    fn resolve(
+        &self,
         target: &'a str,
         constraint: LocationConstraint<'a>,
-        location_constraints: &HashMap<&'a str, HashSet<LocationConstraint<'a>>>,
-        resolved: &mut HashMap<&'a str, Point2D<isize>>,
+        stack: &SearchStack<'a>,
     ) -> Option<Point2D<isize>> {
         let result = match constraint {
             Absolute(p) => p,
             Relative(to, offset) => {
-                let to_point = find(location_constraints, resolved, to)?;
+                let to_point = self.find(to, stack)?;
                 to_point + offset
             }
             Between {
@@ -91,16 +148,17 @@ fn find<'a>(
                 endpoints,
             } => {
                 if target == midpoint {
-                    let a = find(location_constraints, resolved, endpoints[0])?;
-                    let b = find(location_constraints, resolved, endpoints[1])?;
+                    let a = self.find(endpoints[0], stack)?;
+                    let b = self.find(endpoints[1], stack)?;
                     b + ((a - b) / 2)
                 } else if target == endpoints[0] {
-                    let a = find(location_constraints, resolved, midpoint)?;
-                    let b = find(location_constraints, resolved, endpoints[1])?;
+                    let a = self.find(midpoint, stack)?;
+                    let b = self.find(endpoints[1], stack)?;
                     b + ((b - a) / 2)
                 } else {
-                    let a = find(location_constraints, resolved, midpoint)?;
-                    let b = find(location_constraints, resolved, endpoints[0])?;
+                    assert!(target == endpoints[1]);
+                    let a = self.find(midpoint, stack)?;
+                    let b = self.find(endpoints[0], stack)?;
                     b + ((b - a) / 2)
                 }
             }
@@ -108,69 +166,57 @@ fn find<'a>(
         Some(result)
     }
 
-    if let Some(resolved) = resolved.get(target) {
-        Some(*resolved)
-    } else {
-        let constraints = location_constraints.get(target)?;
-        let result = constraints
-            .iter()
-            .filter_map(|constraint| resolve(target, *constraint, location_constraints, resolved))
-            .next()?;
+    fn new(input: &'a str) -> Self {
+        let location_constraints = Self::build_full_constraints(parser().parse(input).unwrap());
+        let resolved = HashMap::new().into();
 
-        println!("{target} is at {result:?}");
-        resolved.insert(target, result);
-        Some(result)
-    }
-}
-
-fn build_full_constraints<'a>(
-    location_constraints: Vec<(&'a str, LocationConstraint<'a>)>,
-) -> HashMap<&'a str, HashSet<LocationConstraint<'a>>> {
-    let mut result: HashMap<&str, HashSet<LocationConstraint<'a>>> = HashMap::new();
-    for (target, constraint) in location_constraints {
-        match constraint {
-            Absolute(_) => {
-                result.entry(target).or_default().insert(constraint);
-            }
-            Relative(to, offset) => {
-                result
-                    .entry(target)
-                    .or_default()
-                    .insert(Relative(to, offset));
-                result
-                    .entry(to)
-                    .or_default()
-                    .insert(Relative(target, -offset));
-            }
-            Between {
-                midpoint,
-                endpoints,
-            } => {
-                assert!(midpoint == target); // from parser this is all that's possible
-
-                result.entry(midpoint).or_default().insert(constraint);
-                result.entry(endpoints[0]).or_default().insert(constraint);
-                result.entry(endpoints[1]).or_default().insert(constraint);
-            }
+        Self {
+            location_constraints,
+            resolved,
         }
     }
-    result
+
+    fn build_full_constraints(
+        location_constraints: Vec<(&'a str, LocationConstraint<'a>)>,
+    ) -> HashMap<&'a str, HashSet<LocationConstraint<'a>>> {
+        let mut result: HashMap<&str, HashSet<LocationConstraint<'a>>> = HashMap::new();
+        for (target, constraint) in location_constraints {
+            match constraint {
+                Absolute(_) => {
+                    result.entry(target).or_default().insert(constraint);
+                }
+                Relative(to, offset) => {
+                    result
+                        .entry(target)
+                        .or_default()
+                        .insert(Relative(to, offset));
+                    result
+                        .entry(to)
+                        .or_default()
+                        .insert(Relative(target, -offset));
+                }
+                Between {
+                    midpoint,
+                    endpoints,
+                } => {
+                    assert!(midpoint == target); // from parser this is all that's possible
+
+                    result.entry(midpoint).or_default().insert(constraint);
+                    result.entry(endpoints[0]).or_default().insert(constraint);
+                    result.entry(endpoints[1]).or_default().insert(constraint);
+                }
+            }
+        }
+        result
+    }
 }
 
 pub fn part1(input: &str, _is_sample: bool) -> String {
-    let location_constraints = build_full_constraints(parser().parse(input).unwrap());
-    let mut resolved = HashMap::new();
-    format!(
-        "{:?}",
-        find(&location_constraints, &mut resolved, "SHOVEL").unwrap()
-    )
+    let constraints: Constraints<'_> = Constraints::new(input);
+    format!("{:?}", constraints.find("SHOVEL", &SearchStack::new()))
 }
 
 pub fn part2(input: &str, _is_sample: bool) -> String {
-    let location_constraints = build_full_constraints(parser().parse(input).unwrap());
-    let mut resolved = HashMap::new();
-    format!(
-        "{:?}",
-        find(&location_constraints, &mut resolved, "X").unwrap()
-    )
+    let constraints: Constraints<'_> = Constraints::new(input);
+    format!("{:?}", constraints.find("X", &SearchStack::new()))
 }
