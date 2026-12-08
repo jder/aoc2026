@@ -1,15 +1,19 @@
+use std::sync::LazyLock;
+
 #[allow(unused)]
 use crate::prelude::*;
 
-fn parse(input: &str) -> (&str, usize, usize) {
-    let captures = regex::Regex::new(
+static REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    regex::Regex::new(
         r"Seed: (\w+)
 Password start: (\d+)
 Password length: (\d+)",
     )
     .unwrap()
-    .captures(input)
-    .unwrap();
+});
+
+fn parse(input: &str) -> (&str, usize, usize) {
+    let captures = REGEX.captures(input).unwrap();
 
     (
         captures.get(1).unwrap().as_str(),
