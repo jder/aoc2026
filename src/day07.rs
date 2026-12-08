@@ -129,6 +129,8 @@ impl<'a> Constraints<'a> {
         let mut needed = HashSet::new();
         self.populate_needed(name, &mut needed);
 
+        let mut bools = Vec::new();
+
         for name in needed {
             let (x, y) = self.get(name);
             let Some(constraints) = self.location_constraints.get(name) else {
@@ -138,30 +140,31 @@ impl<'a> Constraints<'a> {
             for constraint in constraints.clone() {
                 match constraint {
                     Absolute(p) => {
-                        self.solver.assert(Int::eq(&x, p.x));
-                        self.solver.assert(Int::eq(&y, p.y));
+                        bools.push(Int::eq(&x, p.x));
+                        bools.push(Int::eq(&y, p.y));
                     }
                     Relative(to, offset) => {
                         let (to_x, to_y) = self.get(to);
-                        self.solver.assert(Int::eq(&x, to_x + offset.x));
-                        self.solver.assert(Int::eq(&y, to_y + offset.y));
+                        bools.push(Int::eq(&x, to_x + offset.x));
+                        bools.push(Int::eq(&y, to_y + offset.y));
                     }
                     Between([a, b]) => {
                         let (a_x, a_y) = self.get(a);
                         let (b_x, b_y) = self.get(b);
                         let (dist_x, dist_y) =
                             (Int::fresh_const("between_x"), Int::fresh_const("between_y"));
-                        self.solver.assert(Int::eq(&x, a_x + &dist_x));
-                        self.solver.assert(Int::eq(&x, b_x - dist_x));
-                        self.solver.assert(Int::eq(&y, a_y + &dist_y));
-                        self.solver.assert(Int::eq(&y, b_y - dist_y));
+                        bools.push(Int::eq(&x, a_x + &dist_x));
+                        bools.push(Int::eq(&x, b_x - dist_x));
+                        bools.push(Int::eq(&y, a_y + &dist_y));
+                        bools.push(Int::eq(&y, b_y - dist_y));
                     }
                 }
             }
         }
 
-        // println!("{:?}", self.solver.get_assertions());
-        assert!(self.solver.check() == z3::SatResult::Sat);
+        println!("{:?}", self.solver.get_assertions());
+        println!("{:?}", self.solver.check_assumptions(&bools));
+        println!("{:?}", self.solver.get_unsat_core());
 
         let model = self.solver.get_model().unwrap();
         let (x, y) = self.get(name);
