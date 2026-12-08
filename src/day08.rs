@@ -18,21 +18,79 @@ Password length: (\d+)",
     )
 }
 
-fn find(input: &str, step_index: usize, start: usize, len: usize) -> String {
-    if input.len() >= start + len - 1 {
-        input[(start - 1)..(start + len - 1)].to_string()
-    } else {
-        let to_append = &input[step_index..(step_index + step_index + 1)];
-        let next: String = input.chars().chain(to_append.chars().rev()).collect();
-        find(&next, step_index + 1, start, len)
+fn find(input: &str, start: usize, len: usize) -> String {
+    let mut blocks = Blocks::new(input);
+    ((start - 1)..(start + len - 1))
+        .map(|index| blocks.resolve(index))
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Block {
+    start: usize,
+    length: usize,
+    step_index: Option<usize>,
+}
+
+impl Block {
+    fn source_for(&self, index: usize) -> usize {
+        assert!(index >= self.start && index < self.start + self.length);
+        let reversed_index = self.start + self.length - index - 1;
+        self.step_index.unwrap() + reversed_index
+    }
+}
+
+struct Blocks {
+    original: Vec<char>,
+}
+
+impl Blocks {
+    fn new(original: &str) -> Self {
+        Self {
+            original: original.chars().collect(),
+        }
+    }
+
+    fn resolve(&mut self, mut index: usize) -> char {
+        let mut block = self.block(index);
+        while block.step_index.is_some() {
+            index = block.source_for(index);
+            block = self.block(index)
+        }
+        self.original[index]
+    }
+
+    fn block(&mut self, index: usize) -> Block {
+        let b = if index < self.original.len() {
+            // original string
+            Block {
+                start: 0,
+                length: self.original.len(),
+                step_index: None,
+            }
+        } else {
+            let determinant = 1.0 - 8.0 * self.original.len() as f64 + 8.0 * (index as f64);
+            let step_index = ((-1.0 + determinant.sqrt()) / 2.0) as usize;
+            let start = self.original.len() + (step_index * (step_index + 1)) / 2;
+            let length = step_index + 1;
+
+            Block {
+                start,
+                length,
+                step_index: Some(step_index),
+            }
+        };
+        assert!(b.start <= index && (b.start + b.length) > index);
+        b
     }
 }
 
 pub fn part1(input: &str, _is_sample: bool) -> String {
     let (original, start, len) = parse(input);
-    find(original, 0, start, len)
+    find(original, start, len)
 }
 
 pub fn part2(input: &str, _is_sample: bool) -> String {
-    todo!()
+    let (original, start, len) = parse(input);
+    find(original, start + 100000000000000, len)
 }
