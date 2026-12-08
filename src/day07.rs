@@ -10,13 +10,17 @@ use crate::prelude::*;
 
 type Error<'a> = chumsky::extra::Err<Rich<'a, char, SimpleSpan>>;
 
-enum Location<'a> {
+#[derive(PartialEq, Eq, Hash, Clone, Copy, Debug)]
+enum LocationConstraint<'a> {
     Absolute(Point2D<isize>),
     Relative(&'a str, Vector2D<isize>),
-    Between(&'a str, &'a str),
+    Between {
+        midpoint: &'a str,
+        endpoints: [&'a str; 2],
+    },
 }
 
-use Location::*;
+use LocationConstraint::*;
 
 fn number<'a>() -> impl Parser<'a, &'a str, isize, Error<'a>> {
     choice((one_of("-+").ignored(), empty()))
@@ -32,7 +36,7 @@ fn coords<'a>() -> impl Parser<'a, &'a str, Vector2D<isize>, Error<'a>> {
         .map(|(x, y)| vec2(x, y))
 }
 
-fn parser<'a>() -> impl Parser<'a, &'a str, HashMap<&'a str, Location<'a>>, Error<'a>> {
+fn parser<'a>() -> impl Parser<'a, &'a str, Vec<(&'a str, LocationConstraint<'a>)>, Error<'a>> {
     choice((
         ident()
             .then_ignore(just(" is at "))
@@ -49,65 +53,124 @@ fn parser<'a>() -> impl Parser<'a, &'a str, HashMap<&'a str, Location<'a>>, Erro
             .then(ident())
             .then_ignore(just(" and "))
             .then(ident())
-            .map(|((name, first), second)| (name, Between(first, second))),
+            .map(|((name, first), second)| {
+                (
+                    name,
+                    Between {
+                        midpoint: name,
+                        endpoints: [first, second],
+                    },
+                )
+            }),
     ))
     .separated_by(whitespace())
     .collect()
 }
 
 fn find<'a>(
-    locations: &mut HashMap<&'a str, Location<'a>>,
+    location_constraints: &HashMap<&'a str, HashSet<LocationConstraint<'a>>>,
+    resolved: &mut HashMap<&'a str, Point2D<isize>>,
     target: &'a str,
 ) -> Option<Point2D<isize>> {
-    let result = match locations.get(target)? {
-        &Absolute(p) => p,
-        &Relative(to, offset) => {
-            let to_point = find(locations, to)?;
-            to_point + offset
-        }
-        &Between(a, b) => {
-            let a = find(locations, a)?;
-            let b = find(locations, b)?;
-            b + ((a - b) / 2)
-        }
-    };
+    println!("Looking up {target}");
 
-    locations.insert(target, Absolute(result));
-    Some(result)
+    fn resolve<'a>(
+        target: &'a str,
+        constraint: LocationConstraint<'a>,
+        location_constraints: &HashMap<&'a str, HashSet<LocationConstraint<'a>>>,
+        resolved: &mut HashMap<&'a str, Point2D<isize>>,
+    ) -> Option<Point2D<isize>> {
+        let result = match constraint {
+            Absolute(p) => p,
+            Relative(to, offset) => {
+                let to_point = find(location_constraints, resolved, to)?;
+                to_point + offset
+            }
+            Between {
+                midpoint,
+                endpoints,
+            } => {
+                if target == midpoint {
+                    let a = find(location_constraints, resolved, endpoints[0])?;
+                    let b = find(location_constraints, resolved, endpoints[1])?;
+                    b + ((a - b) / 2)
+                } else if target == endpoints[0] {
+                    let a = find(location_constraints, resolved, midpoint)?;
+                    let b = find(location_constraints, resolved, endpoints[1])?;
+                    b + ((b - a) / 2)
+                } else {
+                    let a = find(location_constraints, resolved, midpoint)?;
+                    let b = find(location_constraints, resolved, endpoints[0])?;
+                    b + ((b - a) / 2)
+                }
+            }
+        };
+        Some(result)
+    }
+
+    if let Some(resolved) = resolved.get(target) {
+        Some(*resolved)
+    } else {
+        let constraints = location_constraints.get(target)?;
+        let result = constraints
+            .iter()
+            .filter_map(|constraint| resolve(target, *constraint, location_constraints, resolved))
+            .next()?;
+
+        println!("{target} is at {result:?}");
+        resolved.insert(target, result);
+        Some(result)
+    }
+}
+
+fn build_full_constraints<'a>(
+    location_constraints: Vec<(&'a str, LocationConstraint<'a>)>,
+) -> HashMap<&'a str, HashSet<LocationConstraint<'a>>> {
+    let mut result: HashMap<&str, HashSet<LocationConstraint<'a>>> = HashMap::new();
+    for (target, constraint) in location_constraints {
+        match constraint {
+            Absolute(_) => {
+                result.entry(target).or_default().insert(constraint);
+            }
+            Relative(to, offset) => {
+                result
+                    .entry(target)
+                    .or_default()
+                    .insert(Relative(to, offset));
+                result
+                    .entry(to)
+                    .or_default()
+                    .insert(Relative(target, -offset));
+            }
+            Between {
+                midpoint,
+                endpoints,
+            } => {
+                assert!(midpoint == target); // from parser this is all that's possible
+
+                result.entry(midpoint).or_default().insert(constraint);
+                result.entry(endpoints[0]).or_default().insert(constraint);
+                result.entry(endpoints[1]).or_default().insert(constraint);
+            }
+        }
+    }
+    result
 }
 
 pub fn part1(input: &str, _is_sample: bool) -> String {
-    let mut locations = parser().parse(input).unwrap();
-    format!("{:?}", find(&mut locations, "SHOVEL").unwrap())
+    let location_constraints = build_full_constraints(parser().parse(input).unwrap());
+    let mut resolved = HashMap::new();
+    format!(
+        "{:?}",
+        find(&location_constraints, &mut resolved, "SHOVEL").unwrap()
+    )
 }
 
 pub fn part2(input: &str, _is_sample: bool) -> String {
-    let mut locations = parser().parse(input).unwrap();
-    let ids: Vec<_> = locations.keys().copied().collect();
-    let positions: Vec<_> = ids
-        .iter()
-        .filter_map(|id| find(&mut locations, id))
-        .collect();
-
-    let origin: euclid::Point2D<isize, euclid::UnknownUnit> = point2(
-        positions.iter().map(|p| p.x).min().unwrap(),
-        positions.iter().map(|p| p.y).min().unwrap(),
-    );
-    let max: euclid::Point2D<isize, euclid::UnknownUnit> = point2(
-        positions.iter().map(|p| p.x).max().unwrap(),
-        positions.iter().map(|p| p.y).max().unwrap(),
-    );
-
-    let mut grid = Grid::new(
-        ' ',
-        (max.x - origin.x) as usize / 100 + 1,
-        (max.y - origin.y) as usize / 100 + 1,
-    );
-    for p in positions {
-        grid.set(((p - origin) / 100).to_point(), '*');
-    }
-
-    println!("{grid}");
-
-    todo!();
+    let location_constraints = build_full_constraints(parser().parse(input).unwrap());
+    let mut resolved = HashMap::new();
+    format!(
+        "{:?}",
+        find(&location_constraints, &mut resolved, "X").unwrap()
+    )
 }
