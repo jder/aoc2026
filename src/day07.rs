@@ -4,6 +4,7 @@ use chumsky::{
     prelude::*,
     text::{ascii::ident, digits, whitespace},
 };
+use z3::ast::{Ast, Int};
 
 #[allow(unused)]
 use crate::prelude::*;
@@ -12,24 +13,21 @@ type Error<'a> = chumsky::extra::Err<Rich<'a, char, SimpleSpan>>;
 
 #[derive(PartialEq, Eq, Hash, Clone, Copy, Debug)]
 enum LocationConstraint<'a> {
-    Absolute(Point2D<isize>),
-    Relative(&'a str, Vector2D<isize>),
-    Between {
-        midpoint: &'a str,
-        endpoints: [&'a str; 2],
-    },
+    Absolute(Point2D<i32>),
+    Relative(&'a str, Vector2D<i32>),
+    Between([&'a str; 2]),
 }
 
 use LocationConstraint::*;
 
-fn number<'a>() -> impl Parser<'a, &'a str, isize, Error<'a>> {
+fn number<'a>() -> impl Parser<'a, &'a str, i32, Error<'a>> {
     choice((one_of("-+").ignored(), empty()))
         .then(digits(10))
         .to_slice()
         .map(|s: &str| s.parse().unwrap())
 }
 
-fn coords<'a>() -> impl Parser<'a, &'a str, Vector2D<isize>, Error<'a>> {
+fn coords<'a>() -> impl Parser<'a, &'a str, Vector2D<i32>, Error<'a>> {
     number()
         .then_ignore(just(","))
         .then(number())
@@ -53,170 +51,84 @@ fn parser<'a>() -> impl Parser<'a, &'a str, Vec<(&'a str, LocationConstraint<'a>
             .then(ident())
             .then_ignore(just(" and "))
             .then(ident())
-            .map(|((name, first), second)| {
-                (
-                    name,
-                    Between {
-                        midpoint: name,
-                        endpoints: [first, second],
-                    },
-                )
-            }),
+            .map(|((name, first), second)| (name, Between([first, second]))),
     ))
     .separated_by(whitespace())
     .collect()
 }
 
-struct SearchStack<'a> {
-    stack: RefCell<Vec<&'a str>>,
-}
-
-struct SearchEntry<'a, 'b> {
-    stack: &'b SearchStack<'a>,
-}
-
-impl<'a, 'b> Drop for SearchEntry<'a, 'b> {
-    fn drop(&mut self) {
-        self.stack.stack.borrow_mut().pop();
-    }
-}
-
-impl<'a> SearchStack<'a> {
-    pub fn new() -> Self {
-        Self {
-            stack: Vec::new().into(),
-        }
-    }
-    #[must_use]
-    pub fn push<'b>(&'b self, entry: &'a str) -> SearchEntry<'a, 'b> {
-        self.stack.borrow_mut().push(entry);
-        SearchEntry { stack: self }
-    }
-
-    pub fn contains(&self, entry: &'a str) -> bool {
-        self.stack.borrow().contains(&entry)
-    }
-}
-
 struct Constraints<'a> {
-    location_constraints: HashMap<&'a str, HashSet<LocationConstraint<'a>>>,
-    resolved: RefCell<HashMap<&'a str, Point2D<isize>>>,
+    solver: z3::Solver,
+    locations: HashMap<&'a str, (Int, Int)>,
 }
 
 impl<'a> Constraints<'a> {
-    pub fn find(&self, target: &'a str, stack: &SearchStack<'a>) -> Option<Point2D<isize>> {
-        if let Some(resolved) = self.resolved.borrow().get(target) {
-            Some(*resolved)
-        } else {
-            if stack.contains(target) {
-                return None;
-            }
-            let _entry = stack.push(target);
-            println!("Looking up {target}");
-
-            let constraints = self.location_constraints.get(target)?;
-
-            if let Some(result) = constraints
-                .iter()
-                .filter_map(|constraint| self.resolve(target, *constraint, stack))
-                .next()
-            {
-                println!("{target} is at {result:?}");
-                self.resolved.borrow_mut().insert(target, result);
-                Some(result)
-            } else {
-                println!("cannot resolve {target}");
-                None
-            }
-        }
-    }
-
-    fn resolve(
-        &self,
-        target: &'a str,
-        constraint: LocationConstraint<'a>,
-        stack: &SearchStack<'a>,
-    ) -> Option<Point2D<isize>> {
-        let result = match constraint {
-            Absolute(p) => p,
-            Relative(to, offset) => {
-                let to_point = self.find(to, stack)?;
-                to_point + offset
-            }
-            Between {
-                midpoint,
-                endpoints,
-            } => {
-                if target == midpoint {
-                    let a = self.find(endpoints[0], stack)?;
-                    let b = self.find(endpoints[1], stack)?;
-                    b + ((a - b) / 2)
-                } else if target == endpoints[0] {
-                    let a = self.find(midpoint, stack)?;
-                    let b = self.find(endpoints[1], stack)?;
-                    b + ((b - a) / 2)
-                } else {
-                    assert!(target == endpoints[1]);
-                    let a = self.find(midpoint, stack)?;
-                    let b = self.find(endpoints[0], stack)?;
-                    b + ((b - a) / 2)
-                }
-            }
-        };
-        Some(result)
-    }
-
     fn new(input: &'a str) -> Self {
-        let location_constraints = Self::build_full_constraints(parser().parse(input).unwrap());
-        let resolved = HashMap::new().into();
+        let location_constraints = parser().parse(input).unwrap();
 
-        Self {
-            location_constraints,
-            resolved,
-        }
-    }
+        let solver = z3::Solver::new();
+        let locations = HashMap::new();
 
-    fn build_full_constraints(
-        location_constraints: Vec<(&'a str, LocationConstraint<'a>)>,
-    ) -> HashMap<&'a str, HashSet<LocationConstraint<'a>>> {
-        let mut result: HashMap<&str, HashSet<LocationConstraint<'a>>> = HashMap::new();
-        for (target, constraint) in location_constraints {
+        let mut s = Self { solver, locations };
+
+        for (name, constraint) in location_constraints {
+            let (x, y) = s.get(name);
+
             match constraint {
-                Absolute(_) => {
-                    result.entry(target).or_default().insert(constraint);
+                Absolute(p) => {
+                    s.solver.assert(Int::eq(&x, p.x));
+                    s.solver.assert(Int::eq(&y, p.y));
                 }
                 Relative(to, offset) => {
-                    result
-                        .entry(target)
-                        .or_default()
-                        .insert(Relative(to, offset));
-                    result
-                        .entry(to)
-                        .or_default()
-                        .insert(Relative(target, -offset));
+                    let (to_x, to_y) = s.get(to);
+                    s.solver.assert(Int::eq(&x, to_x + offset.x));
+                    s.solver.assert(Int::eq(&y, to_y + offset.y));
                 }
-                Between {
-                    midpoint,
-                    endpoints,
-                } => {
-                    assert!(midpoint == target); // from parser this is all that's possible
-
-                    result.entry(midpoint).or_default().insert(constraint);
-                    result.entry(endpoints[0]).or_default().insert(constraint);
-                    result.entry(endpoints[1]).or_default().insert(constraint);
+                Between([a, b]) => {
+                    let (a_x, a_y) = s.get(a);
+                    let (b_x, b_y) = s.get(b);
+                    let (dist_x, dist_y) =
+                        (Int::fresh_const("between_x"), Int::fresh_const("between_y"));
+                    s.solver.assert(Int::eq(&x, a_x + &dist_x));
+                    s.solver.assert(Int::eq(&x, b_x - dist_x));
+                    s.solver.assert(Int::eq(&y, a_y + &dist_y));
+                    s.solver.assert(Int::eq(&y, b_y - dist_y));
                 }
             }
         }
-        result
+
+        // println!("{:?}", s.solver.get_assertions());
+        assert!(s.solver.check() == z3::SatResult::Sat);
+
+        s
+    }
+
+    fn get(&mut self, name: &'a str) -> (Int, Int) {
+        let (x, y) = self.locations.entry(name).or_insert_with(|| {
+            (
+                z3::ast::Int::fresh_const(name),
+                z3::ast::Int::fresh_const(name),
+            )
+        });
+        (x.clone(), y.clone())
+    }
+
+    fn find(&mut self, name: &'a str) -> Vector2D<i64> {
+        let model = self.solver.get_model().unwrap();
+        let (x, y) = self.get(name);
+        vec2(
+            model.eval(&x, false).unwrap().as_i64().unwrap(),
+            model.eval(&y, false).unwrap().as_i64().unwrap(),
+        )
     }
 }
 
 pub fn part1(input: &str, _is_sample: bool) -> String {
-    let constraints: Constraints<'_> = Constraints::new(input);
-    format!("{:?}", constraints.find("SHOVEL", &SearchStack::new()))
+    let mut constraints: Constraints<'_> = Constraints::new(input);
+    format!("{:?}", constraints.find("SHOVEL"))
 }
 
 pub fn part2(input: &str, _is_sample: bool) -> String {
-    let constraints: Constraints<'_> = Constraints::new(input);
-    format!("{:?}", constraints.find("X", &SearchStack::new()))
+    let mut constraints: Constraints<'_> = Constraints::new(input);
+    format!("{:?}", constraints.find("X"))
 }
