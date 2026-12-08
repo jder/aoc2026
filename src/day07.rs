@@ -2,7 +2,8 @@ use chumsky::{
     prelude::*,
     text::{ascii::ident, digits, whitespace},
 };
-use z3::ast::Int;
+use log::info;
+use z3::ast::Real;
 
 #[allow(unused)]
 use crate::prelude::*;
@@ -11,21 +12,21 @@ type Error<'a> = chumsky::extra::Err<Rich<'a, char, SimpleSpan>>;
 
 #[derive(PartialEq, Eq, Hash, Clone, Copy, Debug)]
 enum LocationConstraint<'a> {
-    Absolute(Point2D<i32>),
-    Relative(&'a str, Vector2D<i32>),
+    Absolute(Point2D<i64>),
+    Relative(&'a str, Vector2D<i64>),
     Between([&'a str; 2]),
 }
 
 use LocationConstraint::*;
 
-fn number<'a>() -> impl Parser<'a, &'a str, i32, Error<'a>> {
+fn number<'a>() -> impl Parser<'a, &'a str, i64, Error<'a>> {
     choice((one_of("-+").ignored(), empty()))
         .then(digits(10))
         .to_slice()
         .map(|s: &str| s.parse().unwrap())
 }
 
-fn coords<'a>() -> impl Parser<'a, &'a str, Vector2D<i32>, Error<'a>> {
+fn coords<'a>() -> impl Parser<'a, &'a str, Vector2D<i64>, Error<'a>> {
     number()
         .then_ignore(just(","))
         .then(number())
@@ -65,7 +66,7 @@ fn parser<'a>() -> impl Parser<'a, &'a str, HashMap<&'a str, Vec<LocationConstra
 
 struct Constraints<'a> {
     solver: z3::Solver,
-    locations: HashMap<&'a str, (Int, Int)>,
+    locations: HashMap<&'a str, (Real, Real)>,
     location_constraints: HashMap<&'a str, Vec<LocationConstraint<'a>>>,
     deps: HashMap<&'a str, HashSet<&'a str>>,
 }
@@ -106,11 +107,11 @@ impl<'a> Constraints<'a> {
         }
     }
 
-    fn get(&mut self, name: &'a str) -> (Int, Int) {
+    fn get(&mut self, name: &'a str) -> (Real, Real) {
         let (x, y) = self.locations.entry(name).or_insert_with(|| {
             (
-                z3::ast::Int::fresh_const(name),
-                z3::ast::Int::fresh_const(name),
+                z3::ast::Real::fresh_const(name),
+                z3::ast::Real::fresh_const(name),
             )
         });
         (x.clone(), y.clone())
@@ -140,47 +141,44 @@ impl<'a> Constraints<'a> {
             for constraint in constraints.clone() {
                 match constraint {
                     Absolute(p) => {
-                        bools.push(Int::eq(&x, p.x));
-                        bools.push(Int::eq(&y, p.y));
+                        bools.push(Real::eq(&x, Real::from_rational(p.x, 1)));
+                        bools.push(Real::eq(&y, Real::from_rational(p.y, 1)));
                     }
                     Relative(to, offset) => {
                         let (to_x, to_y) = self.get(to);
-                        bools.push(Int::eq(&x, to_x + offset.x));
-                        bools.push(Int::eq(&y, to_y + offset.y));
+                        bools.push(Real::eq(&x, to_x + Real::from_rational(offset.x, 1)));
+                        bools.push(Real::eq(&y, to_y + Real::from_rational(offset.y, 1)));
                     }
                     Between([a, b]) => {
                         let (a_x, a_y) = self.get(a);
                         let (b_x, b_y) = self.get(b);
-                        let (dist_x, dist_y) =
-                            (Int::fresh_const("between_x"), Int::fresh_const("between_y"));
-                        bools.push(Int::eq(&x, a_x + &dist_x));
-                        bools.push(Int::eq(&x, b_x - dist_x));
-                        bools.push(Int::eq(&y, a_y + &dist_y));
-                        bools.push(Int::eq(&y, b_y - dist_y));
+                        bools.push(Real::eq(&x, (a_x + b_x) / Real::from_rational(2, 1)));
+                        bools.push(Real::eq(&y, (a_y + b_y) / Real::from_rational(2, 1)));
                     }
                 }
             }
         }
 
-        println!("{:?}", self.solver.get_assertions());
-        println!("{:?}", self.solver.check_assumptions(&bools));
-        println!("{:?}", self.solver.get_unsat_core());
+        let result = self.solver.check_assumptions(&bools);
+        info!("{:?}: {:?}", result, self.solver.get_unsat_core());
 
         let model = self.solver.get_model().unwrap();
         let (x, y) = self.get(name);
         vec2(
-            model.eval(&x, false).unwrap().as_i64().unwrap(),
-            model.eval(&y, false).unwrap().as_i64().unwrap(),
+            model.eval(&x, false).unwrap().approx_f64() as i64,
+            model.eval(&y, false).unwrap().approx_f64() as i64,
         )
     }
 }
 
 pub fn part1(input: &str, _is_sample: bool) -> String {
     let mut constraints: Constraints<'_> = Constraints::new(input);
-    format!("{:?}", constraints.find("SHOVEL"))
+    let result = constraints.find("SHOVEL");
+    format!("{},{}", result.x, result.y)
 }
 
 pub fn part2(input: &str, _is_sample: bool) -> String {
     let mut constraints: Constraints<'_> = Constraints::new(input);
-    format!("{:?}", constraints.find("X"))
+    let result = constraints.find("X");
+    format!("{},{}", result.x, result.y)
 }
