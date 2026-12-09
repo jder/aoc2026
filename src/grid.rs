@@ -1,4 +1,5 @@
 use crate::prelude::*;
+use std::fmt::Debug;
 use std::{collections::HashSet, fmt::Display};
 
 pub type Index = isize;
@@ -61,15 +62,17 @@ impl<T> Grid<T> {
         self.height
     }
 
-    pub fn cells(&self) -> impl Iterator<Item = Cell<'_, T>> + Clone {
+    pub fn locations(&self) -> impl Iterator<Item = Location> + Clone {
         let width = self.width as Index;
         let height = self.height as Index;
-        (0..height)
-            .flat_map(move |y| (0..width).map(move |x| Location::new(x, y)))
-            .map(move |location| Cell {
-                grid: self,
-                location,
-            })
+        (0..height).flat_map(move |y| (0..width).map(move |x| Location::new(x, y)))
+    }
+
+    pub fn cells(&self) -> impl Iterator<Item = Cell<'_, T>> + Clone {
+        self.locations().map(move |location| Cell {
+            grid: self,
+            location,
+        })
     }
 
     pub fn map<U>(&self, mut f: impl FnMut(Cell<T>) -> U) -> Grid<U> {
@@ -121,6 +124,7 @@ impl Grid<char> {
 
 impl Display for Grid<char> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(f)?;
         for row in self.contents.chunks(self.width) {
             for c in row {
                 write!(f, "{}", c)?;
@@ -157,10 +161,17 @@ pub fn cardinal_neighbors(l: Location) -> impl Iterator<Item = Location> {
     cardinal_headings().map(move |heading| l + heading)
 }
 
-#[derive(Debug)]
 pub struct Cell<'a, T> {
     grid: &'a Grid<T>,
     location: Location,
+}
+
+impl<'a, T: Debug> Debug for Cell<'a, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cell")
+            .field("location", &self.location)
+            .finish()
+    }
 }
 
 impl<'a, T> Cell<'a, T> {
