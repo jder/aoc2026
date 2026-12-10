@@ -190,12 +190,12 @@ impl<'a, T> Cell<'a, T> {
         self.grid.cell(self.location + heading)
     }
 
-    pub fn neighbors(&self) -> impl Iterator<Item = Cell<'a, T>> {
+    pub fn neighbors(&self) -> impl Iterator<Item = Cell<'a, T>> + use<'a, T> {
         let grid = self.grid;
         neighbors(self.location).flat_map(move |location| grid.cell(location))
     }
 
-    pub fn cardinal_neighbors(&self) -> impl Iterator<Item = Cell<'a, T>> {
+    pub fn cardinal_neighbors(&self) -> impl Iterator<Item = Cell<'a, T>> + use<'a, T> {
         let grid = self.grid;
         cardinal_neighbors(self.location).flat_map(move |location| grid.cell(location))
     }
