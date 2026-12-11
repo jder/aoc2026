@@ -20,6 +20,17 @@ impl Instruction {
             n
         }
     }
+
+    fn reverse(&self, n: Nums) -> Nums {
+        let before_op = self.op.reverse(&n);
+        if let Some(c) = self.cond {
+            let true_branch = c.filter(&before_op, true);
+            let false_branch = c.filter(&n, false);
+            true_branch.union(&false_branch)
+        } else {
+            before_op
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -29,11 +40,15 @@ enum Op {
 }
 
 impl Op {
-    fn apply(&self, acc: Num) -> Num {
+    fn apply(self, acc: Num) -> Num {
         match self {
             Op::Add(x) => acc + x,
             Op::SubtractFrom(x) => x - acc,
         }
+    }
+
+    fn reverse(self, accs: &Nums) -> Nums {
+        todo!()
     }
 }
 
@@ -44,10 +59,29 @@ enum Cond {
 }
 
 impl Cond {
-    fn apply(&self, acc: Num) -> bool {
+    fn apply(self, acc: Num) -> bool {
         match self {
-            Cond::LessThan(x) => acc < *x,
-            Cond::GreaterThan(x) => acc > *x,
+            Cond::LessThan(x) => acc < x,
+            Cond::GreaterThan(x) => acc > x,
+        }
+    }
+
+    fn filter(self, accs: &Nums, matching: bool) -> Nums {
+        match self {
+            Cond::LessThan(x) => {
+                if matching {
+                    accs.less_than(x)
+                } else {
+                    accs.greater_than(x)
+                }
+            }
+            Cond::GreaterThan(x) => {
+                if matching {
+                    accs.greater_than(x)
+                } else {
+                    accs.less_than(x)
+                }
+            }
         }
     }
 }
@@ -88,6 +122,44 @@ pub fn part1(input: &str, _is_sample: bool) -> Num {
     acc
 }
 
-pub fn part2(input: &str, _is_sample: bool) -> usize {
-    todo!()
+use std::range::*;
+
+#[derive(Debug)]
+struct Nums {
+    ranges: Vec<Range<Num>>,
+}
+
+impl Nums {
+    fn new(n: Num) -> Self {
+        Self {
+            ranges: vec![Range::from(n..n + 1)],
+        }
+    }
+
+    fn count(&self) -> Num {
+        self.ranges.iter().map(|r| r.end - r.start).sum()
+    }
+
+    fn greater_than(&self, x: Num) -> Nums {
+        todo!()
+    }
+
+    fn less_than(&self, x: Num) -> Nums {
+        todo!()
+    }
+
+    fn union(&self, other: &Nums) -> Nums {
+        todo!()
+    }
+}
+
+pub fn part2(input: &str, _is_sample: bool) -> Num {
+    let instructions = parser().parse(input).unwrap();
+
+    let mut accs = Nums::new(2026);
+    for i in instructions.iter().rev() {
+        accs = i.reverse(accs);
+    }
+
+    accs.count()
 }
