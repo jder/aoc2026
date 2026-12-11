@@ -13,19 +13,18 @@ pub fn part1(input: &str, _is_sample: bool) -> usize {
                 .map(|start| {
                     let dists = min_distances(start, |c| {
                         c.cardinal_neighbors()
-                            .filter(|n| *n.contents() != '#')
-                            .map(|c| (c, 1))
+                            .filter_map(|n| (*n.contents() != '#').then_some((n, 1)))
                     });
                     let target = ends
                         .iter()
                         .filter(|e| dists.contains_key(e))
                         .singleton()
                         .unwrap();
-                    dists[target]
+                    dists[target] as usize
                 })
-                .sum::<u64>()
+                .sum::<usize>()
         })
-        .product::<u64>() as usize
+        .product()
 }
 
 pub fn part2(input: &str, _is_sample: bool) -> usize {
