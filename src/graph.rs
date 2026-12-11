@@ -7,6 +7,7 @@ use std::{
 };
 
 use itertools::Itertools;
+use log::debug;
 
 pub fn find<V, EdgeIterator>(
     start: V,
@@ -249,6 +250,8 @@ where
     visit(start, &mut cache, &edges)
 }
 
+// NB does not merge regions which more than one start is in.
+// (this only matters for directed graphs)
 pub fn flood_fill<V, EI>(start: V, edges: impl Fn(&V) -> EI) -> Vec<V>
 where
     V: Eq + Hash + Clone,
@@ -257,6 +260,8 @@ where
     flood_fill_from(once(start), edges).pop().unwrap()
 }
 
+// NB does not merge regions which more than one start is in.
+// (this only matters for directed graphs)
 pub fn flood_fill_from<V, EI>(
     starts: impl Iterator<Item = V>,
     edges: impl Fn(&V) -> EI,
@@ -290,4 +295,47 @@ where
     }
 
     regions
+}
+
+/// Returns the first found cycle, if any.
+pub fn find_cycle<V, EI>(
+    starts: impl Iterator<Item = V>,
+    edges: impl Fn(&V) -> EI,
+) -> Option<Vec<V>>
+where
+    V: Eq + Hash + Clone + Debug,
+    EI: Iterator<Item = V>,
+{
+    let mut visited: HashSet<V> = HashSet::new();
+
+    for start in starts {
+        if visited.contains(&start) {
+            continue;
+        }
+
+        debug!("starting cycle search at {start:?}");
+
+        let mut horizon = vec![(start, None)];
+        let mut component = HashMap::new(); // from found vertex to parent
+        while let Some((next, parent)) = horizon.pop() {
+            debug!("exploring {next:?}");
+            if component.insert(next.clone(), parent.clone()).is_some() {
+                debug!("found cycle");
+                let mut cycle = vec![next];
+                let mut parent: Option<V> = parent;
+                while let Some(p) = parent
+                    && p != cycle[0]
+                {
+                    parent = component[&p].clone();
+                    cycle.push(p);
+                }
+                debug!("cycle length is {}", cycle.len());
+                return Some(cycle);
+            }
+            horizon.extend(edges(&next).map(|v| (v, Some(next.clone()))));
+            visited.insert(next);
+        }
+    }
+
+    None
 }

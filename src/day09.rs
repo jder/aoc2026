@@ -1,3 +1,5 @@
+use std::mem::forget;
+
 use log::info;
 
 #[allow(unused)]
@@ -12,10 +14,10 @@ static CONNECTIONS: [(char, [Heading; 2], usize); 6] = [
     ('J', [NORTH, WEST], 13),
 ];
 
-fn connections(c: char) -> Option<&'static [Heading; 2]> {
+fn connections(c: char) -> Option<[Heading; 2]> {
     CONNECTIONS
         .iter()
-        .find_map(|(con, h, _)| (*con == c).then_some(h))
+        .find_map(|(con, h, _)| (*con == c).then_some(*h))
 }
 
 fn connection_for([a, b]: [Heading; 2]) -> char {
@@ -113,26 +115,12 @@ pub fn part1(input: &str, _is_sample: bool) -> usize {
     board_cost(&grid)
 }
 
-fn search(grid: &Grid<char>, to_assign: &[Location]) -> Option<Grid<char>> {
+fn search(grid: &Grid<char>, to_assign: &[Location], target_length: usize) -> Option<Grid<char>> {
     let Some(next) = to_assign.iter().find_map(|l| {
         let cell = grid.cell(*l);
         cell.and_then(|c| (*c.contents() == '.').then_some(c))
     }) else {
-        // do we have a single loop?
-        if flood_fill(grid.cell(to_assign[0]).unwrap(), |c| {
-            connections(*c.contents())
-                .iter()
-                .flat_map(|hs| hs.into_iter().flat_map(move |h| c.offset(*h)))
-                .collect_vec()
-                .into_iter()
-        })
-        .len()
-            == grid.cells().filter(|c| *c.contents() != '#').count()
-        {
-            return Some(grid.clone());
-        } else {
-            return None;
-        }
+        return Some(grid.clone());
     };
 
     let (obligatory, optional) = get_reqs(next);
@@ -152,6 +140,11 @@ fn search(grid: &Grid<char>, to_assign: &[Location]) -> Option<Grid<char>> {
     for option in options {
         let mut possible_grid = grid.clone();
         possible_grid.set(next.location(), option);
+        info!(
+            "set {:?} to {}, got {possible_grid}",
+            next.location(),
+            option
+        );
         let mut mutated: Vec<Location> = vec![next.location()];
         while !mutated.is_empty() {
             let to_visit: HashSet<Location> = mutated
@@ -161,7 +154,33 @@ fn search(grid: &Grid<char>, to_assign: &[Location]) -> Option<Grid<char>> {
             mutated = infer_step(&mut possible_grid, to_visit.into_iter());
         }
 
-        if let Some(grid) = search(&possible_grid, to_assign) {
+        info!("after inference, got {possible_grid} for {to_assign:?}");
+
+        if let Some(c) = find_cycle(
+            to_assign.iter().filter_map(|loc| {
+                let cell = possible_grid.cell(*loc).unwrap();
+                connections(*cell.contents()).map(|conns| (cell, -conns[0]))
+            }),
+            |&(cell, arrival)| {
+                let directions = connections(*cell.contents()).unwrap();
+                directions.into_iter().filter_map(move |d| {
+                    let target = cell.offset(d).unwrap();
+                    (d != -arrival && *target.contents() != '.').then_some((target, d))
+                })
+            },
+        ) {
+            if c.len() == target_length {
+                info!("Completed {possible_grid}");
+                return Some(possible_grid);
+            } else {
+                info!("Found short cycle in {possible_grid}");
+                continue;
+            }
+        } else {
+            info!("no cycles");
+        }
+
+        if let Some(grid) = search(&possible_grid, to_assign, target_length) {
             return Some(grid);
         }
     }
@@ -173,17 +192,24 @@ pub fn part2(input: &str, _is_sample: bool) -> usize {
     let all_locations = grid.locations().collect_vec();
     let mut mutated: Vec<Location> = infer_step(&mut grid, all_locations.into_iter());
     while !mutated.is_empty() {
-        info!("{grid}");
         let to_visit: HashSet<Location> = mutated.into_iter().flat_map(|l| neighbors(l)).collect();
         mutated = infer_step(&mut grid, to_visit.into_iter());
     }
+    let target_length = grid.cells().filter(|c| *c.contents() != '#').count();
+
+    info!("before search: {grid} target length {target_length}");
+
+    // We used to divide into components here but there are cross-component dependencies.
+    // Next idea: build a high level component-graph, search that for a loop, then locally
+    // try to build that connectivity.
 
     grid = search(
         &grid,
         &grid
             .cells()
             .filter_map(|c| (*c.contents() == '.').then_some(c.location()))
-            .collect_vec()[..],
+            .collect_vec(),
+        target_length,
     )
     .unwrap();
 
